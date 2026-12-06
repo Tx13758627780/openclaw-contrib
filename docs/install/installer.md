@@ -153,7 +153,7 @@ checks also default to five minutes.
 On macOS, a stopped Gateway configured for manual startup stays stopped when
 the selected OpenClaw version can identify an idle service. If the Gateway was
 running when the install began, the installer resumes it even if it exits
-during the upgrade and checks that it responds before reporting success. If
+during the upgrade. The installer exits with an error if the Gateway fails its health check. If
 refreshing an already stopped service would start it, the installer leaves its
 service files in place. Pinning an older OpenClaw version can still start a
 stopped Gateway during Doctor repairs or the final restart.
@@ -212,11 +212,11 @@ A mismatched packaged pin fails verification. Published releases that omit
 that file, including `2026.10.1`, use the verified pin from their exact release
 tag and must report the requested version through the generated launcher.
 Custom package specs still require a bundled pin. Re-running with a newer release stages its new pin and re-pins an
-existing Gateway service without resetting configuration. A stopped Linux service is re-pinned without starting it if the installed CLI supports file-only refresh.
+existing Gateway service without resetting configuration. A stopped macOS Gateway keeps its current runtime if re-pinning would start it. A stopped Linux service is re-pinned without starting it if the installed CLI supports file-only refresh.
 These service re-pins leave state and configuration untouched; run Doctor
 separately when you need repairs or migrations.
 If a shell profile cannot be safely updated, installation continues and prints
-manual PATH setup commands; existing Gateway services are still re-pinned.
+manual PATH setup commands.
 Service setup receives the caller's original temporary-directory environment,
 so the service never retains the installer's disposable scratch directory.
 
@@ -225,7 +225,7 @@ ensures Homebrew SQLite is installed and exports `HOMEBREW_PREFIX`. It validates
 SQLite before installing OpenClaw. Fresh interactive onboarding receives
 `--install-daemon --daemon-runtime bun`, followed by a Gateway install with the
 exact Bun runtime path. `--no-onboard` leaves a fresh installation without a
-service; existing installed services are still re-pinned.
+service.
 
 `--bun-path` accepts an absolute, executable OpenClaw fork path whose filename is
 `bun` or `bun.exe` (case-insensitive), matching the Gateway runtime-pin contract.

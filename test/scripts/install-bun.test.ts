@@ -45,7 +45,7 @@ set -eu
 case "$1" in
   --revision) echo '${revision}' ;;
   pm) echo "$HOME/.bun/bin" ;;
-  -e) exec "$REAL_NODE" "$@" ;;
+  -e) [[ "$2" != *"Database.setCustomSQLite"* ]] || exit 0; exec "$REAL_NODE" "$@" ;;
   add)
     printf 'add:%s launcher:%s\\n' "$*" "$OPENCLAW_PACKAGE_BUN_LAUNCHER" >> "$FIXTURE_ROOT/effects"
     if command -v node >/dev/null; then echo 'Node visible during Bun install' >&2; exit 77; fi
@@ -61,7 +61,7 @@ case "$1" in
     printf 'cli:%s\\n' "$*" >> "$FIXTURE_ROOT/effects"
     case "$1" in
       --version) echo "OpenClaw \${CLI_VERSION:-${version}}" ;;
-      daemon) printf '{"service":{"loaded":%s,"runtime":{"state":"%s","subState":"%s"}},"gateway":{"port":28789,"portSource":"service args"}}\\n' "\${SERVICE_LOADED:-false}" "\${SERVICE_STATE:-active}" "\${SERVICE_SUBSTATE:-running}" ;;
+      daemon) if [[ -n "\${FIXTURE_DAEMON_STATUS:-}" ]]; then echo "$FIXTURE_DAEMON_STATUS"; else printf '{"service":{"loaded":%s,"runtime":{"state":"%s","subState":"%s"}},"gateway":{"port":28789,"portSource":"service args"}}\\n' "\${SERVICE_LOADED:-false}" "\${SERVICE_STATE:-active}" "\${SERVICE_SUBSTATE:-running}"; fi ;;
       gateway)
         if [[ "$*" == *"--update-executor check" ]]; then exit 0; fi
         if [[ "$2" == install && -n "\${SERVICE_ERROR:-}" ]]; then
@@ -359,6 +359,28 @@ describe("install.sh Bun runtime", () => {
       expect(readdirSync(f.tmp)).toEqual([]);
     },
   );
+
+  it("recovers a running macOS service when the existing Bun launcher is outside PATH", () => {
+    const f = fixture();
+    const bin = join(f.home, ".bun/bin");
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(join(f.home, ".openclaw"));
+    writeFileSync(join(f.home, ".openclaw/openclaw.json"), "{}");
+    executable(
+      join(bin, "openclaw"),
+      `#!/bin/sh\necho '{"service":{"loaded":true,"runtime":{"status":"running"}}}'\n`,
+    );
+    const result = f.run(["--runtime", "bun", "--no-onboard"], {
+      OSTYPE: "darwin",
+      OPENCLAW_SQLITE_LIBRARY: join(f.root, "pin.json"),
+      FIXTURE_DAEMON_STATUS:
+        '{"service":{"loaded":true,"runtime":{"status":"stopped","state":"not running","subState":"idle"},"command":{"manualLaunchAgent":true}}}',
+    });
+    expect(result.status, output(result)).toBe(0);
+    const effects = readFileSync(join(f.root, "effects"), "utf8");
+    expect(effects).toContain("cli:gateway start");
+    expect(effects).toContain("cli:gateway status --deep --require-rpc");
+  });
 
   it.each(["./local.tgz", "local.tgz", "local.tar.gz"])(
     "accepts an explicit fork for custom package %s",
