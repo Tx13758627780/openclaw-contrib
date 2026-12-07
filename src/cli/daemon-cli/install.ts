@@ -184,10 +184,11 @@ export async function runDaemonInstall(opts: DaemonInstallOptions) {
   const parkIdleLaunchAgent = opts.stageOnly && process.platform === "darwin";
   if (
     opts.stageOnly &&
-    ((!parkIdleLaunchAgent && process.platform !== "linux") || !loaded || !opts.force)
+    (!opts.force ||
+      (parkIdleLaunchAgent ? !existingServiceCommand : process.platform !== "linux" || !loaded))
   ) {
     fail(
-      "Staging requires --force and a loaded macOS Gateway or an enabled Linux Gateway service.",
+      "Staging requires --force and an installed macOS Gateway or an enabled Linux Gateway service.",
     );
     return;
   }
@@ -201,7 +202,7 @@ export async function runDaemonInstall(opts: DaemonInstallOptions) {
     read: () => Promise<T>,
     snapshotOf?: (value: T) => ConfigFileSnapshot,
   ) => {
-    if (!loaded || !opts.force || (opts.stageOnly && !parkIdleLaunchAgent)) {
+    if (!parkIdleLaunchAgent && (!loaded || !opts.force || opts.stageOnly)) {
       return await read();
     }
     const { readServiceStartupState } = await import("./service-start-maintenance.js");

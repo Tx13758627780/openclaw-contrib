@@ -3402,30 +3402,34 @@ try {
 }
 
 gateway_service_refresh_plan() {
-    local claw="$1" status_runtime=node
+    local claw="$1" status_runtime=node requested_bun=""
     if [[ "$INSTALL_RUNTIME" == "bun" ]]; then
         status_runtime="$BUN_PATH"
+        requested_bun="$BUN_PATH"
     fi
     gateway_service_status_json "$claw" | "$status_runtime" -e '
 try {
   const { service, gateway } = JSON.parse(require("fs").readFileSync(0, "utf8"));
   const port = gateway?.portSource === "service args" ? " " + gateway.port : "";
   const state = service?.runtime?.state;
+  const [before, requestedBun] = process.argv.slice(-2);
+  const needsRebind = service?.installationDrift || (requestedBun && service?.command && service.command.programArguments?.[0] !== requestedBun);
   const autoRestarting = state === "activating" && service.runtime.subState === "auto-restart";
   if (process.platform === "linux" && service?.loaded === false && (state === "active" || state === "failed" || autoRestarting)) console.log("verify");
+  else if (service?.label === "LaunchAgent" && service.loaded === false && service.command && needsRebind) console.log("stage" + port);
   else if (service?.loaded !== true) console.log(service?.loaded === false ? "unloaded" : "unknown");
   else if (state === "not running" && service.runtime.subState === "idle") {
     // A new registration is also idle if the previously running Gateway died during replacement.
-    if (process.argv.at(-1) === "running") console.log("restart" + port);
+    if (before === "running") console.log("restart" + port);
     else if (service.command?.manualLaunchAgent) console.log("refresh" + port);
-    else console.log(service.installationDrift ? "stage" + port : "stopped");
+    else console.log(needsRebind ? "stage" + port : "stopped");
   } else if (process.platform !== "linux" || state === "active" || state === "failed") console.log("restart" + port);
   else if (autoRestarting) console.log("verify");
   else console.log(state === "inactive" ? "stage" + port : "unknown");
 } catch {
   console.log("unknown");
 }
-' "${2:-}"
+' "${2:-}" "$requested_bun"
 }
 
 gateway_service_should_restart() {
@@ -4058,7 +4062,7 @@ install_with_bun() {
     fi
     if [[ "$gateway_before_install" == running ]]; then
         read -r mode _ < <(gateway_service_refresh_plan "$OPENCLAW_BIN") || mode=unknown
-        if [[ "$mode" == refresh || "$mode" == stopped ]]; then
+        if [[ "$mode" == refresh || "$mode" == stopped || "$mode" == stage ]]; then
             run_quiet_step "Resuming gateway service" "$OPENCLAW_BIN" gateway start || return 1
         fi
         VERIFY_INSTALL=1

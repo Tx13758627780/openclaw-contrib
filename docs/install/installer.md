@@ -156,7 +156,8 @@ running when the install began, the installer resumes it even if it exits
 during the upgrade. The installer exits with an error if the Gateway fails its
 health check. When a stopped login job moves to another installation, the
 installer unloads the old command and saves the replacement for the next login
-or `openclaw gateway start`. It preserves the saved startup settings. When
+or `openclaw gateway start`. Switching checkouts again updates the saved
+command even while the job remains unloaded. It preserves the saved startup settings. When
 switching from npm to Git, the installer keeps the npm package until it can
 confirm that the registered and saved Gateway commands no longer use it.
 Pinning an older OpenClaw version can still start a
@@ -217,7 +218,7 @@ that file, including `2026.10.1`, use the verified pin from their exact release
 tag and must report the requested version through the generated launcher.
 Custom package specs still require a bundled pin. Re-running with a newer release stages its new pin and re-pins an
 existing Gateway service without resetting configuration. A stopped macOS login job
-that moves to a different installation uses the new runtime on its next start.
+uses the new runtime on its next start when either the installation or the pinned Bun path changes.
 A stopped Linux service is re-pinned without starting it if the installed CLI supports file-only refresh.
 These service re-pins leave state and configuration untouched; run Doctor
 separately when you need repairs or migrations.
