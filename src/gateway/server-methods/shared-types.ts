@@ -481,13 +481,13 @@ export type GatewayRequestContext = GatewayKernelContext &
     /** Local commands can dispatch methods without owning a Gateway server. */
     localEmbedded?: true;
     /** Agent-turn admission facts; a host without a Gateway publication supplies its own. */
-    loadReplyDispatchRuntime?: (params: {
-      agentId: string;
-      abortSignal?: AbortSignal;
-      onRuntimeLease: (
-        lease: import("../../agents/prepared-model-runtime.types.js").PreparedModelRuntimeLease,
-      ) => void;
-    }) => Promise<
+    loadReplyDispatchRuntime?: (
+      params: import("../../agents/prepared-reply-dispatch-runtime.js").PreparedReplyDispatchLoadParams & {
+        onRuntimeLease: (
+          lease: import("../../agents/prepared-model-runtime.types.js").PreparedModelRuntimeLease,
+        ) => void;
+      },
+    ) => Promise<
       | import("../../agents/prepared-model-runtime.types.js").PreparedReplyDispatchRuntime
       | undefined
     >;

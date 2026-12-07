@@ -1,12 +1,15 @@
+import { normalizeProviderId } from "@openclaw/model-catalog-core/provider-id";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { createAbortError, racePromiseWithAbortSignal } from "../infra/abort-signal.js";
 import { createDeferredCore } from "../shared/deferred.js";
+import { findModelInCatalog } from "./model-catalog-lookup.js";
 import { resolvePublishedModelCatalogOwner } from "./prepared-model-catalog-owner.js";
 import { assertPreparedModelRuntimeAdmissionCanWait } from "./prepared-model-runtime-admission.js";
 import { getPreparedModelRuntimePolicyConfigReader } from "./prepared-model-runtime-auth.js";
 import { readCapturedPreparedModelRuntimeCatalog } from "./prepared-model-runtime.capture.js";
 import { PreparedModelRuntimeOwnerNotPublishedError } from "./prepared-model-runtime.errors.js";
 import { markPreparedPluginGenerationConfigured } from "./prepared-model-runtime.plugin-generation.js";
+import { registerPreparedModelRuntimePublicationListener } from "./prepared-model-runtime.publication-events.js";
 import type {
   PreparedModelRuntimeLease,
   PreparedModelRuntimeOwner,
@@ -72,10 +75,15 @@ function buildReplyDispatchPublication(
   return Object.freeze(runtimes);
 }
 
-type PreparedReplyDispatchLoadParams = {
+export type PreparedReplyDispatchLoadParams = {
   agentId: string;
   abortSignal?: AbortSignal;
   demand?: "interactive" | "scheduled";
+  modelListing?: {
+    provider: string;
+    model: string;
+    waitForPublication: (publication: Promise<void>) => Promise<void>;
+  };
   /** Transfers the captured generation to a request preparing execution from these facts. */
   onRuntimeLease?: (lease: PreparedModelRuntimeLease) => void;
 };
@@ -153,7 +161,7 @@ export class PreparedReplyDispatchPublicationOwner {
   readonly load = async (
     params: PreparedReplyDispatchLoadParams,
   ): Promise<PreparedReplyDispatchRuntime | undefined> => {
-    const { agentId, abortSignal, onRuntimeLease } = params;
+    const { agentId, abortSignal, onRuntimeLease, modelListing } = params;
     let demandPrepared = false;
     for (;;) {
       if (abortSignal?.aborted) {
@@ -202,6 +210,31 @@ export class PreparedReplyDispatchPublicationOwner {
           throw new PreparedModelRuntimeOwnerNotPublishedError(
             `prepared reply dispatch runtime owner was not published for ${agentId}`,
           );
+        }
+        // Join only the selected provider's first listing, before retaining the turn's facts.
+        if (modelListing) {
+          const snapshot = pendingOwner.snapshot;
+          const provider = normalizeProviderId(modelListing.provider);
+          if (
+            snapshot.modelCatalog.pendingProviders?.includes(provider) &&
+            !pendingOwner.catalogInventory?.providers.has(provider) &&
+            !findModelInCatalog(
+              (snapshot.readFullModelCatalog?.() ?? snapshot.modelCatalog).entries,
+              provider,
+              modelListing.model,
+            )
+          ) {
+            const changed = createDeferredCore();
+            const unsubscribe = registerPreparedModelRuntimePublicationListener(() =>
+              changed.resolve(),
+            );
+            try {
+              await modelListing.waitForPublication(changed.promise);
+            } finally {
+              unsubscribe();
+            }
+            continue;
+          }
         }
         // Retain before the projection crosses an await: catalog adoption may retire
         // its publication while the caller is still preparing the first run.

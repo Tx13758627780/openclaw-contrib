@@ -33,6 +33,10 @@ import { createChatAbortOps } from "../chat-abort-ops.js";
 import { abortChatRunById, registerChatAbortController } from "../chat-abort.js";
 import { readInProcessSubagentResume } from "../in-process-subagent-resume.js";
 import { prepareGatewayCronCreatorAuthorityAdmission } from "../server-methods/cron-creator-authority-admission.js";
+import {
+  createSessionModelCatalogWait,
+  SessionModelCatalogUnavailableError,
+} from "../server-methods/session-model-catalog-wait.js";
 import { readSessionSendDeliveryAdmission } from "../session-send-delivery.js";
 import { assertParentSubagentResumeSuccessorCurrent } from "../session-subagent-resume.js";
 import { formatForLog } from "../ws-log.js";
@@ -348,7 +352,22 @@ export async function prepareAgentRunDispatch(
   try {
     const loadReplyDispatchRuntime =
       params.context.loadReplyDispatchRuntime ?? loadPublishedGatewayReplyDispatchRuntime;
+    let catalogWait: ReturnType<typeof createSessionModelCatalogWait> | undefined;
     const publishedRuntime = await loadReplyDispatchRuntime({
+      modelListing:
+        resolvedRuntime.harness === "openclaw"
+          ? {
+              provider: resolvedRuntime.provider,
+              model: resolvedRuntime.model,
+              waitForPublication: (publication) => {
+                catalogWait ??= createSessionModelCatalogWait(
+                  [activeRunAbort.controller.signal],
+                  "Your turn hasn't started",
+                );
+                return catalogWait.run(() => publication);
+              },
+            }
+          : undefined,
       agentId: params.activeSessionAgentId,
       abortSignal: activeRunAbort.controller.signal,
       onRuntimeLease: (lease) => {
@@ -412,7 +431,11 @@ export async function prepareAgentRunDispatch(
     if (failedAdmission !== true) {
       return failedAdmission;
     }
-    return rejectPreaccept(resolveAgentRunAdmissionError(ErrorCodes.UNAVAILABLE, err));
+    return rejectPreaccept(
+      err instanceof SessionModelCatalogUnavailableError
+        ? err.error
+        : resolveAgentRunAdmissionError(ErrorCodes.UNAVAILABLE, err),
+    );
   }
 
   rejectPreaccept.stage = "subagent-preparation";

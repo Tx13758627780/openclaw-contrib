@@ -85,6 +85,54 @@ function publishStandaloneCatalog() {
 }
 
 describe("prepared catalog owner lifecycle", () => {
+  it.each(["publishes", "fails"] as const)(
+    "admits the turn after the first model listing %s",
+    async (outcome) => {
+      const row = { provider: "ollama", id: "live-only", name: "Live only" };
+      const listing = createDeferred<ModelCatalogSnapshot>();
+      mocks.configuredAgentIds = ["pro"];
+      mocks.authStorage.getAll.mockReturnValue({
+        ollama: { type: "api_key", key: "ollama-local" },
+      });
+      mocks.runPreparedModelCatalogWorker.mockReturnValue(listing.promise);
+      const config: OpenClawConfig = {
+        agents: { entries: { pro: {} }, defaults: { model: "ollama/live-only" } },
+      };
+      await using leases = new AsyncDisposableStack();
+      try {
+        await refreshPreparedModelRuntimeSnapshots(config, {
+          gatewayLifecycle: true,
+          catalogMode: "static",
+        });
+        const dispatch = await loadPublishedGatewayReplyDispatchRuntime({
+          agentId: "pro",
+          modelListing: {
+            provider: row.provider,
+            model: row.id,
+            waitForPublication: (publication) => {
+              if (outcome === "publishes") {
+                listing.resolve(makeCatalog([row]));
+              } else {
+                listing.reject(new Error("Provider listing failed"));
+              }
+              return publication;
+            },
+          },
+          onRuntimeLease: (lease) => leases.use(lease),
+        });
+        expect(mocks.runPreparedModelCatalogWorker).toHaveBeenCalledTimes(1);
+        const selected = dispatch!
+          .readFullModelCatalog?.()
+          ?.entries.find((entry) => entry.provider === row.provider && entry.id === row.id);
+        expect(selected).toEqual(
+          outcome === "publishes" ? expect.objectContaining(row) : undefined,
+        );
+      } finally {
+        listing.resolve(makeCatalog([row]));
+      }
+    },
+  );
+
   it.each([
     ["qwen3:8bb", "qwen3:8b"],
     ["qwen3:8b", "qwen3:8bb"],
