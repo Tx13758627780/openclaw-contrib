@@ -2,11 +2,17 @@
 # Shared by both installer profiles; only function definitions belong here.
 
 can_refresh_stopped_gateway() {
-    # Check mode parses the private install option without running the service installer.
-    if "$1" gateway install --stage-only --update-executor check </dev/null >/dev/null 2>&1; then
-        return 0
+    local capability
+    if capability="$("$1" gateway install --stage-only --update-executor check </dev/null 2>/dev/null)"; then
+        # Linux shipped this option first. Parsing it alone cannot establish macOS support.
+        if [[ -z "${2:-}" ]] || printf '%s' "$capability" | "$2" -e '
+            try { process.exit(JSON.parse(require("fs").readFileSync(0, "utf8")).launchAgentBunRuntimeRefresh === true ? 0 : 1); }
+            catch { process.exit(1); }
+        '; then
+            return 0
+        fi
     fi
-    printf "Leaving the stopped Gateway's service files unchanged. Check them with: %q gateway status --deep\n" "$1" >&2
+    printf "Leaving the saved Gateway service files unchanged. Check them with: %q gateway status --deep\n" "$1" >&2
     return 1
 }
 
