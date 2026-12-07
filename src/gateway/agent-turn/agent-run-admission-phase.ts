@@ -367,7 +367,7 @@ export async function prepareAgentRunDispatch(
                   "Your turn hasn't started",
                 );
                 try {
-                  await catalogWait.run(() => publication);
+                  return await catalogWait.run(() => publication);
                 } catch (error) {
                   if (
                     error !== catalogWait.unavailable ||
