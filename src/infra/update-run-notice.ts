@@ -202,6 +202,12 @@ export function renderUpdateRunSummary(
           : keptServing && run.verification.serviceRunning
             ? run.verification.runningVersion
             : undefined);
+    const artifactBlocker = selected
+      .flatMap((step) => step.failureFacts ?? [])
+      .filter((fact) => fact.code === "runtime-artifact-publication")
+      .map((fact) => fact.message)
+      .filter(Boolean)
+      .join(" ");
     const stepName = failedStep ? ` Failed step: ${failedStep.step}.` : "";
     return [
       headline,
@@ -212,10 +218,14 @@ export function renderUpdateRunSummary(
               : `The previous version (${serving}) is still serving.`,
           ]
         : []),
-      `${repairRun ? "Repair" : "Update"} failed ${FAILED_PHASE_DESCRIPTIONS.get(phase) ?? UNKNOWN_FAILED_PHASE} (${reason}).${detail ? ` ${detail}` : ""}${stepName}`,
-      run.origin?.nextAction && !options.manualCommand
-        ? `Next: ${run.origin.nextAction.replace(/\s+/gu, " ")}`
-        : nextStep,
+      artifactBlocker
+        ? `${repairRun ? "Repair" : "Update"} failed ${FAILED_PHASE_DESCRIPTIONS.get(phase) ?? UNKNOWN_FAILED_PHASE}. ${artifactBlocker}`
+        : `${repairRun ? "Repair" : "Update"} failed ${FAILED_PHASE_DESCRIPTIONS.get(phase) ?? UNKNOWN_FAILED_PHASE} (${reason}).${detail ? ` ${detail}` : ""}${stepName}`,
+      artifactBlocker && !options.manualCommand && !run.origin?.nextAction
+        ? UPDATE_RUN_DETAILS
+        : run.origin?.nextAction && !options.manualCommand
+          ? `Next: ${run.origin.nextAction.replace(/\s+/gu, " ")}`
+          : nextStep,
     ].join("\n");
   }
   const repaired = run.steps
@@ -281,8 +291,9 @@ export function isUpdateRunTerminalNoticeText(text: string): boolean {
         )) &&
       [...FAILED_PHASE_DESCRIPTIONS.values(), UNKNOWN_FAILED_PHASE].some(
         (description) =>
-          failure.startsWith(`${operation} failed ${description} (`) &&
-          /\)\.(?: .+)?$/u.test(failure),
+          (failure.startsWith(`${operation} failed ${description} (`) &&
+            /\)\.(?: .+)?$/u.test(failure)) ||
+          failure.startsWith(`${operation} failed ${description}. `),
       )
     ) {
       return true;
