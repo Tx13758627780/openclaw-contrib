@@ -154,9 +154,11 @@ On macOS, a stopped Gateway configured for manual startup stays stopped when
 the selected OpenClaw version can identify an idle service. If the Gateway was
 running when the install began, the installer resumes it even if it exits
 during the upgrade. The installer exits with an error if the Gateway fails its
-health check. If refreshing a stopped service would start it, the installer
-leaves its service files in place. When switching from npm to Git, it keeps the
-npm package until it can confirm the Gateway service no longer uses it.
+health check. When a stopped login job moves to another installation, the
+installer unloads the old command and saves the replacement for the next login
+or `openclaw gateway start`. It preserves the saved startup settings. When
+switching from npm to Git, the installer keeps the npm package until it can
+confirm that the registered and saved Gateway commands no longer use it.
 Pinning an older OpenClaw version can still start a
 stopped Gateway during Doctor repairs or the final restart.
 
@@ -214,7 +216,9 @@ A mismatched packaged pin fails verification. Published releases that omit
 that file, including `2026.10.1`, use the verified pin from their exact release
 tag and must report the requested version through the generated launcher.
 Custom package specs still require a bundled pin. Re-running with a newer release stages its new pin and re-pins an
-existing Gateway service without resetting configuration. A stopped macOS Gateway keeps its current runtime if re-pinning would start it. A stopped Linux service is re-pinned without starting it if the installed CLI supports file-only refresh.
+existing Gateway service without resetting configuration. A stopped macOS login job
+that moves to a different installation uses the new runtime on its next start.
+A stopped Linux service is re-pinned without starting it if the installed CLI supports file-only refresh.
 These service re-pins leave state and configuration untouched; run Doctor
 separately when you need repairs or migrations.
 If a shell profile cannot be safely updated, installation continues and prints
