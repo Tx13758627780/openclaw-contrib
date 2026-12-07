@@ -581,10 +581,13 @@ describe("modelsStatusCommand auth overview", () => {
         expect.objectContaining({
           provider: "company-inference",
           runtime: "codex",
+          authProvider: "company-inference",
           status: "usable",
+          effective: { kind: "synthetic", detail: "native command" },
         }),
       ]);
       expect(text).not.toContain("unsupported-codex-runtime-provider");
+      expectText(text, "uses company-inference", "synthetic:native command");
     } else {
       expect(payload.auth.modelRouteIssues).toEqual([
         expect.objectContaining({ code: "unsupported-codex-runtime-provider" }),
