@@ -3282,7 +3282,7 @@ esac
         esac
       }
       refresh_gateway_service_if_loaded
-      if [[ -e "$HOME/activated" ]] || gateway_service_should_restart "$OPENCLAW_BIN"; then exit 2; fi
+      if [[ -e "$HOME/activated" || "$(gateway_service_refresh_plan "$OPENCLAW_BIN")" != verify ]]; then exit 2; fi
       verify_installation true
     `);
     expect(result.status, result.stderr || result.stdout).toBe(1);
@@ -3314,7 +3314,7 @@ esac
   it.each([
     { initiallyRunning: false, manual: false },
     { initiallyRunning: false, manual: true },
-    { initiallyRunning: true, manual: true },
+    { initiallyRunning: true, manual: true, port: 28789 },
     { initiallyRunning: true, manual: true, launcherDir: "npm-bin" },
     { initiallyRunning: true, manual: true, launcherDir: "npm-bin", staleShim: true },
     { initiallyRunning: true, manual: true, launcherDir: ".local/bin", method: "git" },
@@ -3332,6 +3332,7 @@ esac
     ({
       initiallyRunning,
       manual,
+      port,
       launcherDir = "",
       staleShim,
       method = "npm",
@@ -3348,6 +3349,7 @@ esac
       }
       const actions = join(home, "actions");
       const afterInstall = JSON.stringify({
+        gateway: port ? { port, portSource: "service args" } : undefined,
         service: {
           label: "LaunchAgent",
           loaded: !unloaded,
@@ -3369,7 +3371,7 @@ case "$*" in
     else
       echo '{"service":{"loaded":true,"runtime":{"status":"${initiallyRunning ? "running" : "stopped"}"}}}'
     fi ;;
-  'gateway install --force'|'gateway install --force --stage-only'|'daemon restart'|'gateway status --deep --require-rpc')
+  'gateway install --force'|'gateway install --force --port 28789'|'gateway install --force --stage-only'|'daemon restart --preserve-definition'|'gateway status --deep --require-rpc')
     echo "$*" >> "$HOME/actions"
     [ "$*" != 'gateway status --deep --require-rpc' ] ;;
   --version) echo '2026.10.35' ;;
@@ -3395,9 +3397,13 @@ esac\n`,
         { HOME: home, FIXTURE_BIN: bin, FIXTURE_NODE: nodeExecutable },
       );
       expect(readFileSync(actions, "utf8").trim().split("\n").filter(Boolean)).toEqual([
-        ...(manual ? ["gateway install --force"] : []),
+        ...(manual
+          ? [port ? `gateway install --force --port ${port}` : "gateway install --force"]
+          : []),
         ...(drift && manual !== undefined ? ["gateway install --force --stage-only"] : []),
-        ...(initiallyRunning ? ["daemon restart", "gateway status --deep --require-rpc"] : []),
+        ...(initiallyRunning
+          ? ["daemon restart --preserve-definition", "gateway status --deep --require-rpc"]
+          : []),
       ]);
       expect(result.status, result.stdout + result.stderr).toBe(initiallyRunning ? 1 : 0);
     },

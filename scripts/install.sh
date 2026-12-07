@@ -3395,6 +3395,7 @@ gateway_runtime_from_status_json() {
 try {
   const { service } = JSON.parse(require("fs").readFileSync(0, "utf8"));
   if (service?.loaded === true) console.log(service.runtime?.status ?? "unknown");
+  else if (service?.loaded === false) console.log("unloaded");
 } catch {
   console.log("unknown");
 }
@@ -3420,6 +3421,7 @@ try {
   if (process.platform === "linux" && service?.loaded === false && (state === "active" || state === "failed" || autoRestarting)) console.log("verify");
   else if (service?.label === "LaunchAgent" && service.loaded === false && service.command && stageLaunchAgent) console.log("stage" + port);
   else if (service?.loaded !== true) console.log(service?.loaded === false ? "unloaded" : "unknown");
+  else if (before === "running" && typeof service.manualLaunchAgent === "boolean") console.log("resume" + port);
   else if (state === "not running" && service.runtime.subState === "idle") {
     // A new registration is also idle if the previously running Gateway died during replacement.
     if (before === "running") console.log("restart" + port);
@@ -3432,11 +3434,6 @@ try {
   console.log("unknown");
 }
 ' "${2:-}" "$requested_bun"
-}
-
-gateway_service_should_restart() {
-    local mode
-    read -r mode _ < <(gateway_service_refresh_plan "$@") && [[ "$mode" == restart ]]
 }
 
 refresh_gateway_service_if_loaded() {
@@ -3459,7 +3456,7 @@ refresh_gateway_service_if_loaded() {
             fi
             install_args+=(--stage-only)
             ;;
-        restart|refresh) ;;
+        restart|resume|refresh) ;;
         stopped) ui_info "Leaving the stopped Gateway and its service files unchanged"; return 0 ;;
         unknown) ui_warn "Could not check whether the Gateway was running; leaving it unchanged"; return 0 ;;
         *) return 0 ;;
@@ -3489,7 +3486,7 @@ refresh_gateway_service_if_loaded() {
 
     # Reinstall registers an idle on-demand LaunchAgent without starting it.
     # Probe only an active service and restart it after Doctor/plugin changes.
-    if [[ "$mode" == restart ]]; then
+    if [[ "$mode" == restart || "$mode" == resume ]]; then
         run_quiet_step "Waiting for gateway service" "$claw" gateway start || true
     fi
 }
@@ -4044,7 +4041,7 @@ install_with_bun() {
     if [[ -n "$port" ]]; then pin_args+=(--port "$port"); fi
     if [[ "$mode" == stage ]]; then
         refresh_gateway_service_if_loaded --runtime bun --runtime-path "$BUN_PATH" || return $?
-    elif [[ "$mode" == restart || "$mode" == refresh ]]; then
+    elif [[ "$mode" == restart || "$mode" == resume || "$mode" == refresh ]]; then
         run_quiet_step "Pinning existing Gateway to Bun" "$OPENCLAW_BIN" "${pin_args[@]}"
     elif [[ "$mode" == unknown ]]; then
         ui_warn "Could not check whether the Gateway was running; leaving it unchanged"
@@ -4063,8 +4060,11 @@ install_with_bun() {
         fi
     fi
     if [[ "$gateway_before_install" == running ]]; then
-        read -r mode _ < <(gateway_service_refresh_plan "$OPENCLAW_BIN") || mode=unknown
-        if [[ "$mode" == refresh || "$mode" == stopped || "$mode" == stage ]]; then
+        local after_pin
+        after_pin="$(gateway_service_status_json "$OPENCLAW_BIN" | gateway_runtime_from_status_json "$BUN_PATH")"
+        if [[ "$after_pin" == stopped && "$mode" == resume ]]; then
+            run_quiet_step "Resuming gateway service" "$OPENCLAW_BIN" gateway restart --preserve-definition || return 1
+        elif [[ "$after_pin" == stopped || ( "$after_pin" == unloaded && "$mode" == stage ) ]]; then
             run_quiet_step "Resuming gateway service" "$OPENCLAW_BIN" gateway start || return 1
         fi
         VERIFY_INSTALL=1
@@ -4278,14 +4278,18 @@ main() {
         if [[ -z "$claw" ]]; then
             claw="$(resolve_installed_openclaw_bin || true)"
         fi
-        if [[ -n "$claw" ]] && gateway_service_should_restart "$claw" "$gateway_before_install"; then
+        local mode
+        if [[ -n "$claw" ]] && read -r mode _ < <(gateway_service_refresh_plan "$claw" "$gateway_before_install") && [[ "$mode" == restart || "$mode" == resume ]]; then
             local user_claw
+            local -a restart_args=(daemon restart)
+            # Resume the saved service, including a port selected independently of the caller's config.
+            if [[ "$mode" == resume ]]; then restart_args+=(--preserve-definition); fi
             user_claw="$(openclaw_command_for_user "$claw")"
             ui_info "Gateway daemon detected; restarting"
-            if OPENCLAW_UPDATE_IN_PROGRESS=1 "$claw" daemon restart < /dev/null >/dev/null 2>&1; then
+            if OPENCLAW_UPDATE_IN_PROGRESS=1 "$claw" "${restart_args[@]}" < /dev/null >/dev/null 2>&1; then
                 ui_success "Gateway restarted"
             else
-                ui_warn "Gateway restart failed; try: ${user_claw} daemon restart"
+                ui_warn "Gateway restart failed; try: ${user_claw} ${restart_args[*]}"
             fi
         fi
     fi

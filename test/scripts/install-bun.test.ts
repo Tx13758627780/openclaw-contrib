@@ -378,7 +378,7 @@ describe("install.sh Bun runtime", () => {
     });
     expect(result.status, output(result)).toBe(0);
     const effects = readFileSync(join(f.root, "effects"), "utf8");
-    expect(effects).toContain("cli:gateway start");
+    expect(effects).toContain("cli:gateway restart --preserve-definition");
     expect(effects).toContain("cli:gateway status --deep --require-rpc");
   });
 
