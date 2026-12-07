@@ -41,6 +41,7 @@ import {
   resolveProviderEnvAuthLookupMaps,
 } from "../../agents/model-auth-env-vars.js";
 import { resolveEnvApiKey } from "../../agents/model-auth.js";
+import { resolveNativeCommandAuthRoute } from "../../agents/model-native-command-auth.js";
 import { resolveCliRuntimeExecutionProvider } from "../../agents/model-runtime-aliases.js";
 import { resolveConfiguredModelPolicyAllow } from "../../agents/model-selection-shared.js";
 import {
@@ -557,7 +558,15 @@ async function runModelsStatusCommand(
             const runtimeIncompatibility =
               requestedCodexRuntimeAuth &&
               usage.provider !== OPENAI_PROVIDER_ID &&
-              usage.provider !== "codex"
+              usage.provider !== "codex" &&
+              !resolveNativeCommandAuthRoute({
+                config: cfg,
+                provider: usage.provider,
+                modelId: usage.model,
+                agentId: workspaceAgentId,
+                workspaceDir,
+                metadataSnapshot,
+              })?.supported
                 ? {
                     code: "unsupported-codex-runtime-provider",
                     message: `The Codex runtime does not support provider ${usage.provider}.`,
