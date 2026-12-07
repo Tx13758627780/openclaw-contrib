@@ -3394,8 +3394,9 @@ gateway_runtime_from_status_json() {
     "${1:-node}" -e '
 try {
   const { service } = JSON.parse(require("fs").readFileSync(0, "utf8"));
-  if (service?.loaded === true) console.log(service.runtime?.status ?? "unknown");
-  else if (service?.loaded === false) console.log("unloaded");
+  if (service?.targetRole === "diagnostic-only") console.log("unknown");
+  else if (service?.loaded === true) console.log(service.runtime?.status ?? "unknown");
+  else if (service?.loaded === false && service.label === "LaunchAgent" && service.command) console.log("unloaded");
 } catch {
   console.log("unknown");
 }
@@ -3419,7 +3420,10 @@ try {
     (service.installationDrift || (requestedBun && service.command?.programArguments?.[0] !== requestedBun));
   const autoRestarting = state === "activating" && service.runtime.subState === "auto-restart";
   if (process.platform === "linux" && service?.loaded === false && (state === "active" || state === "failed" || autoRestarting)) console.log("verify");
-  else if (service?.label === "LaunchAgent" && service.loaded === false && service.command && stageLaunchAgent) console.log("stage" + port);
+  else if (service?.label === "LaunchAgent" && service.loaded === false && service.command && service.targetRole !== "diagnostic-only") {
+    if (stageLaunchAgent) console.log("stage" + port);
+    else console.log(before === "running" ? "load" : "unloaded");
+  }
   else if (service?.loaded !== true) console.log(service?.loaded === false ? "unloaded" : "unknown");
   else if (before === "running" && typeof service.manualLaunchAgent === "boolean") console.log("resume" + port);
   else if (state === "not running" && (service.runtime.subState === "idle" || service.runtime.subState === "waiting-for-trigger")) {
@@ -3468,6 +3472,7 @@ refresh_gateway_service_if_loaded() {
         refresh_output="$(printf '%s\n' "$refresh_output" | sed '/^node-runtime-replaced$/d')"
         if [[ "$refresh_output" == service-management-skipped ]]; then
             ui_info "Gateway service left unchanged for this custom configuration; nothing needs fixing."
+            return 0
         elif [[ -n "$refresh_output" ]]; then
             ui_warn "Code installed; gateway service definition left unchanged; ${refresh_output}"
             ui_info "Run openclaw gateway status --deep, verify the installation owner, and restart it manually if needed."
@@ -4066,7 +4071,7 @@ install_with_bun() {
         after_pin="$(gateway_service_status_json "$OPENCLAW_BIN" | gateway_runtime_from_status_json "$BUN_PATH")"
         if [[ "$after_pin" == stopped && "$mode" == resume ]]; then
             run_quiet_step "Resuming gateway service" "$OPENCLAW_BIN" gateway restart --preserve-definition || return 1
-        elif [[ "$after_pin" == stopped || ( "$after_pin" == unloaded && "$mode" == stage ) ]]; then
+        elif [[ "$after_pin" == stopped || "$after_pin" == unloaded ]]; then
             run_quiet_step "Resuming gateway service" "$OPENCLAW_BIN" gateway start || return 1
         fi
         VERIFY_INSTALL=1
@@ -4159,7 +4164,7 @@ main() {
     if [[ "$INSTALL_METHOD" == npm ]]; then
         ensure_node || return $?
     fi
-    if [[ "$OS" == macos ]] && { [[ -n "$old_claw" || -n "${OPENCLAW_PROFILE:-}" ]] || has_openclaw_config; }; then
+    if [[ "$OS" == macos ]]; then
         # Read from the installation being replaced, even if PATH shadows its launcher.
         local installed_claw
         installed_claw="$(resolve_installed_openclaw_bin || true)"
@@ -4222,7 +4227,7 @@ main() {
     local config_present=false defer_success=false
     if has_openclaw_config; then
         config_present=true
-        refresh_gateway_service_if_loaded "$gateway_before_install" || return $?
+        refresh_gateway_service_if_loaded || return $?
     fi
 
     if [[ "$is_upgrade" == "true" || "$config_present" == "true" || "$VERIFY_INSTALL" == "1" ]]; then
@@ -4280,8 +4285,14 @@ main() {
         if [[ -z "$claw" ]]; then
             claw="$(resolve_installed_openclaw_bin || true)"
         fi
-        local mode
-        if [[ -n "$claw" ]] && read -r mode _ < <(gateway_service_refresh_plan "$claw" "$gateway_before_install") && [[ "$mode" == restart || "$mode" == resume ]]; then
+        local mode=unknown
+        if [[ -n "$claw" ]]; then
+            read -r mode _ < <(gateway_service_refresh_plan "$claw" "$gateway_before_install") || mode=unknown
+        fi
+        if [[ "$gateway_before_install" == running && ( "$mode" == load || "$mode" == stage ) ]]; then
+            if [[ "$mode" == stage ]]; then refresh_gateway_service_if_loaded || return $?; fi
+            run_quiet_step "Resuming gateway service" "$claw" gateway start || return 1
+        elif [[ "$mode" == restart || "$mode" == resume ]]; then
             local user_claw
             local -a restart_args=(daemon restart)
             # Resume the saved service, including a port selected independently of the caller's config.

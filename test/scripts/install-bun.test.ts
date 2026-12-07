@@ -61,6 +61,7 @@ case "$1" in
     printf 'cli:%s\\n' "$*" >> "$FIXTURE_ROOT/effects"
     case "$1" in
       --version) echo "OpenClaw \${CLI_VERSION:-${version}}" ;;
+      config) echo "$HOME/.openclaw/openclaw.json" ;;
       daemon) if [[ -n "\${FIXTURE_DAEMON_STATUS:-}" ]]; then echo "$FIXTURE_DAEMON_STATUS"; else printf '{"service":{"loaded":%s,"runtime":{"state":"%s","subState":"%s"}},"gateway":{"port":28789,"portSource":"service args"}}\\n' "\${SERVICE_LOADED:-false}" "\${SERVICE_STATE:-active}" "\${SERVICE_SUBSTATE:-running}"; fi ;;
       gateway)
         if [[ "$*" == *"--update-executor check" ]]; then exit 0; fi
@@ -360,27 +361,39 @@ describe("install.sh Bun runtime", () => {
     },
   );
 
-  it("recovers a running macOS service when the existing Bun launcher is outside PATH", () => {
-    const f = fixture();
-    const bin = join(f.home, ".bun/bin");
-    mkdirSync(bin, { recursive: true });
-    mkdirSync(join(f.home, ".openclaw"));
-    writeFileSync(join(f.home, ".openclaw/openclaw.json"), "{}");
-    executable(
-      join(bin, "openclaw"),
-      `#!/bin/sh\necho '{"service":{"loaded":true,"runtime":{"status":"running"}}}'\n`,
-    );
-    const result = f.run(["--runtime", "bun", "--no-onboard"], {
-      OSTYPE: "darwin",
-      OPENCLAW_SQLITE_LIBRARY: join(f.root, "pin.json"),
-      FIXTURE_DAEMON_STATUS:
-        '{"service":{"loaded":true,"runtime":{"status":"stopped","state":"not running","subState":"idle"},"manualLaunchAgent":true}}',
-    });
-    expect(result.status, output(result)).toBe(0);
-    const effects = readFileSync(join(f.root, "effects"), "utf8");
-    expect(effects).toContain("cli:gateway restart --preserve-definition");
-    expect(effects).toContain("cli:gateway status --deep --require-rpc");
-  });
+  it.each([true, false])(
+    "recovers a previously running macOS service outside PATH (loaded=%s)",
+    (loaded) => {
+      const f = fixture();
+      const bin = join(f.home, ".bun/bin");
+      mkdirSync(bin, { recursive: true });
+      mkdirSync(join(f.home, ".openclaw"));
+      writeFileSync(join(f.home, ".openclaw/openclaw.json"), "{}");
+      executable(
+        join(bin, "openclaw"),
+        `#!/bin/sh\nif [ "$*" = "config file" ]; then echo "$HOME/.openclaw/openclaw.json"; else echo '{"service":{"loaded":true,"runtime":{"status":"running"}}}'; fi\n`,
+      );
+      const result = f.run(["--runtime", "bun", "--no-onboard"], {
+        OSTYPE: "darwin",
+        OPENCLAW_SQLITE_LIBRARY: join(f.root, "pin.json"),
+        FIXTURE_DAEMON_STATUS: JSON.stringify({
+          service: {
+            label: "LaunchAgent",
+            loaded,
+            command: { programArguments: [f.bun] },
+            runtime: { status: "stopped", state: "not running", subState: "idle" },
+            manualLaunchAgent: true,
+          },
+        }),
+      });
+      expect(result.status, output(result)).toBe(0);
+      const effects = readFileSync(join(f.root, "effects"), "utf8");
+      expect(effects).toContain(
+        loaded ? "cli:gateway restart --preserve-definition" : "cli:gateway start",
+      );
+      expect(effects).toContain("cli:gateway status --deep --require-rpc");
+    },
+  );
 
   it("stages a changed Bun fork for an idle login agent without starting it", () => {
     const f = fixture();
@@ -393,7 +406,7 @@ describe("install.sh Bun runtime", () => {
     expect(result.status, output(result)).toBe(0);
     const effects = readFileSync(join(f.root, "effects"), "utf8");
     expect(effects).toContain(
-      `cli:gateway install --runtime bun --runtime-path ${f.home}/.openclaw/tools/bun-${tag}/bun --force --stage-only`,
+      `cli:gateway install --force --runtime bun --runtime-path ${f.home}/.openclaw/tools/bun-${tag}/bun --stage-only`,
     );
     expect(effects).not.toContain("cli:gateway start");
   });
