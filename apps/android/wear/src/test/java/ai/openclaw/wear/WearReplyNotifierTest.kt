@@ -16,16 +16,13 @@ import android.os.Bundle
 import android.os.Looper
 import androidx.core.app.RemoteInput
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -47,10 +44,8 @@ class WearReplyNotifierTest {
     runBlocking {
       val app = RuntimeEnvironment.getApplication() as WearApplication
       shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-      val requests = Channel<WearMessage.Request>(Channel.UNLIMITED)
-      var attempts = 0
+      val requests = mutableListOf<WearMessage.Request>()
       val text = "Meet me at the station at six. ".repeat(220).trim()
-      var firstKey: String? = null
       lateinit var client: WearProxyClient
       client =
         WearProxyClient(
@@ -58,13 +53,18 @@ class WearReplyNotifierTest {
           transport =
             WearMessageTransport { node, _, bytes ->
               val request = (WearProtocolCodec.decode(bytes) as WearDecodeResult.Success).message as WearMessage.Request
-              requests.send(request)
-              val ok = ++attempts > 1
+              requests += request
+              val error =
+                when (requests.size) {
+                  1, 3, 4 -> WearRpcError("unavailable", "acknowledgment lost")
+                  2, 6 -> WearRpcError("chat-input-cancelled", "cleared")
+                  else -> null
+                }
               client.handleMessage(
                 node,
                 WearProtocol.RESPONSE_PATH,
                 WearProtocolCodec.encode(
-                  WearMessage.Response(requestId = request.requestId, ok = ok, result = if (ok) buildJsonObject {} else null, error = if (ok) null else WearRpcError("unavailable", "offline")),
+                  WearMessage.Response(requestId = request.requestId, ok = error == null, result = if (error == null) buildJsonObject {} else null, error = error),
                 ),
               )
             },
@@ -80,41 +80,51 @@ class WearReplyNotifierTest {
         val manager = app.getSystemService(NotificationManager::class.java)
         val original = manager.activeNotifications.single()
         notifier.show(inbound.copy(sequence = 2, payload = JsonObject(payload.jsonObject + ("gatewayRoute" to JsonPrimitive("b".repeat(64))))))
-        repeat(2) { attempt ->
+
+        suspend fun tap(
+          tag: String?,
+          typedReply: String? = null,
+        ) {
           val action =
             manager.activeNotifications
-              .first { it.tag == original.tag }
+              .first { it.tag == tag }
               .notification.actions
-              .single { if (attempt == 0) !it.remoteInputs.isNullOrEmpty() else it.remoteInputs.isNullOrEmpty() }
+              .single { it.remoteInputs.isNullOrEmpty() == (typedReply == null) }
           val reply = Intent()
-          if (attempt == 0) {
-            RemoteInput.addResultsToIntent(arrayOf(RemoteInput.Builder(REPLY_RESULT_KEY).build()), reply, Bundle().apply { putCharSequence(REPLY_RESULT_KEY, text) })
+          if (typedReply != null) {
+            RemoteInput.addResultsToIntent(arrayOf(RemoteInput.Builder(REPLY_RESULT_KEY).build()), reply, Bundle().apply { putCharSequence(REPLY_RESULT_KEY, typedReply) })
           }
           action.actionIntent.send(app, 0, reply)
           shadowOf(Looper.getMainLooper()).idle()
-          val request = withTimeout(5_000) { requests.receive() }
-          assertEquals("a".repeat(64), request.params["gatewayRoute"]?.jsonPrimitive?.content)
-          assertEquals(
-            text,
-            request.params
-              .getValue("message")
-              .jsonPrimitive.content,
-          )
-          val key =
-            request.params
-              .getValue("idempotencyKey")
-              .jsonPrimitive.content
-          if (attempt == 0) firstKey = key else assertEquals(firstKey, key)
           app.processScope.coroutineContext[Job]!!
             .children
             .toList()
             .joinAll()
         }
+        tap(original.tag, text)
+        tap(original.tag)
+        tap(original.tag)
+        tap(original.tag, text)
+        for (request in requests) {
+          assertEquals(JsonPrimitive("a".repeat(64)), request.params["gatewayRoute"])
+          assertEquals(JsonPrimitive(text), request.params["message"])
+        }
+        val keys = requests.map { it.params.getValue("idempotencyKey") }
+        assertEquals(5, keys.size)
+        assertEquals(keys[0], keys[1])
+        assertNotEquals(keys[1], keys[2])
+        assertEquals(keys[2], keys[3])
+        assertTrue(keys.last() !in keys.dropLast(1))
         assertEquals(1, manager.activeNotifications.size)
         assertNotEquals(original.tag, manager.activeNotifications.single().tag)
+
+        notifier.showReplyFailure("session", "legacy", "phone", gatewayRoute = null, reply = text, inputId = "legacy-input")
+        tap("legacy")
+        assertEquals(6, requests.size)
+        tap("legacy")
+        assertNotEquals(JsonPrimitive("legacy-input"), requests.last().params.getValue("idempotencyKey"))
       } finally {
         field.set(app, previous)
-        requests.close()
       }
     }
 
@@ -138,7 +148,7 @@ class WearReplyNotifierTest {
     val original = manager.activeNotifications.single()
     assertOpensApp(original.notification)
 
-    notifier.showReplyFailure("session", original.tag, "phone", gatewayRoute = null, reply = "My reply")
+    notifier.showReplyFailure("session", original.tag, "phone", gatewayRoute = null, reply = "My reply", inputId = "failed-reply")
 
     val replacement = manager.activeNotifications.single()
     assertEquals(original.tag, replacement.tag)
