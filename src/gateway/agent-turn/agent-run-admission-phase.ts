@@ -1,5 +1,6 @@
 import { ErrorCodes, errorShape } from "../../../packages/gateway-protocol/src/index.js";
 import { createOperationalRunInstanceRef } from "../../agents/admitted-run-context.js";
+import { FailoverError } from "../../agents/failover/error.js";
 import { scopePreparedModelRuntimeLease } from "../../agents/prepared-model-runtime-generation-scope.js";
 import {
   acquireAgentRunPreparedModelRuntime,
@@ -347,6 +348,7 @@ export async function prepareAgentRunDispatch(
     rejectPreaccept,
     cleanupPreaccept,
   });
+  let modelListingTimeout: FailoverError | undefined;
   let replyDispatchRuntime: PreparedReplyDispatchRuntime;
   let preparedModelRuntime: PreparedAgentRunModelRuntime;
   try {
@@ -359,12 +361,30 @@ export async function prepareAgentRunDispatch(
           ? {
               provider: resolvedRuntime.provider,
               model: resolvedRuntime.model,
-              waitForPublication: (publication) => {
+              waitForPublication: async (publication) => {
                 catalogWait ??= createSessionModelCatalogWait(
                   [activeRunAbort.controller.signal],
                   "Your turn hasn't started",
                 );
-                return catalogWait.run(() => publication);
+                try {
+                  await catalogWait.run(() => publication);
+                } catch (error) {
+                  if (
+                    error !== catalogWait.unavailable ||
+                    activeRunAbort.controller.signal.aborted ||
+                    !admission.hasModelFallbacks()
+                  ) {
+                    throw error;
+                  }
+                  // Let the normal fallback chain skip this candidate before inference.
+                  modelListingTimeout = new FailoverError(catalogWait.unavailable.message, {
+                    reason: "timeout",
+                    provider: resolvedRuntime.provider,
+                    model: resolvedRuntime.model,
+                    timeout: { timeoutPhase: "preflight", providerStarted: false },
+                  });
+                  return "use-fallback";
+                }
               },
             }
           : undefined,
@@ -709,6 +729,7 @@ export async function prepareAgentRunDispatch(
       operationalRunInstance,
       timeoutSeconds,
       ...modelSelection,
+      modelListingTimeout,
       imageUnderstandingModel: params.needsImageUnderstanding ? resolvedRuntime : undefined,
       trustedInternalHandoff,
       resolvedThreadId,

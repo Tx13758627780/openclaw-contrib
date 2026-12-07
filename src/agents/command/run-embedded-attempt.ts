@@ -361,6 +361,12 @@ export async function runEmbeddedAgentAttempt(params: RunEmbeddedAgentAttemptPar
           fallbackTrajectoryRecorder?.recordEvent("model.fallback_step", step);
         },
         runCandidate: async (providerOverride, modelOverride, runOptions) => {
+          const changedCandidate =
+            providerOverride !== params.modelSelection.provider ||
+            modelOverride !== params.modelSelection.model;
+          if (!changedCandidate && params.modelSelection.primaryListingTimeout) {
+            throw params.modelSelection.primaryListingTimeout;
+          }
           const candidateAccounting = compactionAccounting.beginCandidate();
           maintenanceProfiles = undefined;
           attemptMediaTaskIds = getGeneratedMediaTaskIdsForSessionKey(sessionKey, sessionAgentId);
@@ -409,9 +415,6 @@ export async function runEmbeddedAgentAttempt(params: RunEmbeddedAgentAttemptPar
               provider: providerOverride,
               model: modelOverride,
             });
-          const changedCandidate =
-            providerOverride !== params.modelSelection.provider ||
-            modelOverride !== params.modelSelection.model;
           let candidateThinkingCatalog = changedCandidate
             ? (params.modelSelection.loadDeferredThinkingCatalog?.() ?? thinkingCatalog)
             : thinkingCatalog;

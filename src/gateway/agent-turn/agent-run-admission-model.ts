@@ -1,5 +1,10 @@
 import { ErrorCodes, errorShape } from "../../../packages/gateway-protocol/src/index.js";
 import {
+  hasLegacyAutoFallbackWithoutOrigin,
+  hasSessionAutoModelFallbackProvenance,
+} from "../../agents/agent-scope.js";
+import { resolveModelFallbackAvailability } from "../../agents/model-selection-config.js";
+import {
   NO_MODEL_CONFIGURED_MESSAGE,
   resolvePersistedOverrideModelRef,
 } from "../../agents/model-selection.js";
@@ -73,6 +78,32 @@ export async function resolveAgentRunAdmissionModel(
   };
   return {
     resolvedRuntime,
+    hasModelFallbacks: () => {
+      const entry = params.sessionEntry;
+      const requestOverride = Boolean(effectiveProviderOverride || effectiveModelOverride);
+      return (
+        resolveModelFallbackAvailability({
+          cfg: runtimeConfig,
+          agentId: params.activeSessionAgentId,
+          sessionKey: params.resolvedSessionKey,
+          selectedModel: activeModel,
+          hasSessionModelOverride:
+            requestOverride ||
+            (entry?.modelOverrideSource !== "default" &&
+              Boolean(entry?.modelOverride || entry?.providerOverride) &&
+              !hasLegacyAutoFallbackWithoutOrigin(entry)),
+          modelOverrideSource: requestOverride
+            ? "user"
+            : entry?.modelOverrideSource === "default"
+              ? undefined
+              : entry?.modelOverrideSource,
+          hasAutoFallbackProvenance:
+            !requestOverride && hasSessionAutoModelFallbackProvenance(entry),
+          modelSelectionLocked: entry?.modelSelectionLocked,
+          subagentSpawnLineage: (entry?.spawnDepth ?? 0) > 0,
+        }).kind === "active"
+      );
+    },
     providerFacts: {
       providerId: activeModel.provider,
       authProviderId: resolveProviderIdForAuth(activeModel.provider, { config: runtimeConfig }),

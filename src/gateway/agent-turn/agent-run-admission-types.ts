@@ -3,6 +3,7 @@ import type {
   AdmittedRunOperatorAuthority,
   OperationalRunInstanceRef,
 } from "../../agents/admitted-run-context.js";
+import type { FailoverError } from "../../agents/failover/error.js";
 import type {
   PreparedModelRuntimeLease,
   PreparedReplyDispatchRuntime,
@@ -44,6 +45,7 @@ export type PreparedAgentRunDispatch = PreparedAgentRunModelRuntime & {
   effectiveProviderOverride?: string;
   effectiveModelOverride?: string;
   effectiveThinking?: string;
+  modelListingTimeout?: FailoverError;
   effectiveAllowModelOverride: boolean;
   trustedInternalHandoff?: TrustedSubagentCompletionHandoff;
   lifecycleStorePath?: string;

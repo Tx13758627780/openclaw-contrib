@@ -23,6 +23,7 @@ import type { ExecApprovalContinuationPromptRange } from "../bash-tools.exec-app
 import type { ExecElevatedDefaults } from "../bash-tools.exec-types.js";
 import type { BootstrapContextRunKind } from "../bootstrap-mode.js";
 import type { CliSessionBindingFacts } from "../cli-runner/session-binding.types.js";
+import type { FailoverError } from "../failover/error.js";
 import type { RuntimeContextFragment } from "../internal-runtime-context.js";
 import type { ReplyExpectation } from "../reply-completion.js";
 import type { RequesterOrigin } from "../requester-origin.js";
@@ -81,6 +82,8 @@ export type AgentCommandOpts = {
   sessionKey?: string;
   thinking?: string;
   thinkingOnce?: string;
+  /** Candidate whose initial model listing missed this turn's admission deadline. */
+  modelListingTimeout?: FailoverError;
   /** Host-owned: treat the thinking request as a machine preference resolved per model, not a command. */
   normalizeThinkingLevelOverride?: boolean;
   /** With `thinkingOnce`: run an unsupported level at the closest supported one instead of failing. */
@@ -304,6 +307,7 @@ export const AGENT_COMMAND_PUBLIC_INGRESS_DEFAULTS = {
   operatorDirectRoot: undefined,
   cleanupMemoryOnRunEnd: undefined,
   normalizeThinkingLevelOverride: undefined,
+  modelListingTimeout: undefined,
 } as const satisfies Partial<AgentCommandOpts>;
 
 type AgentCommandGatewayOnlyKey = Exclude<

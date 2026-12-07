@@ -677,7 +677,12 @@ export async function resolveEmbeddedModelSelection(params: {
     agentRuntime: thinkingRuntime,
     preparedModelProfile,
   });
-  if (!primaryThinking.supported) {
+  const modelListingTimeout = params.opts.modelListingTimeout;
+  const primaryListingTimeout =
+    modelListingTimeout?.provider === provider && modelListingTimeout.model === model
+      ? modelListingTimeout
+      : undefined;
+  if (!primaryThinking.supported && !primaryListingTimeout) {
     const explicitThink = Boolean(params.thinkOnce || params.thinkOverride);
     const isSubagentSpawnRun = params.isSubagentLane && isSubagentSessionKey(params.sessionKey);
     const closestOnce =
@@ -749,6 +754,7 @@ export async function resolveEmbeddedModelSelection(params: {
     ...(loadDeferredThinkingCatalog ? { loadDeferredThinkingCatalog } : {}),
     immutableThinkLevel,
     effectiveTurnThinkLevel: primaryThinking.requestedLevel,
+    ...(primaryListingTimeout ? { primaryListingTimeout } : {}),
     sessionFile,
   };
 }

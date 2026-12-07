@@ -2199,6 +2199,37 @@ describe("agentCommand – LiveSessionModelSwitchError retry", () => {
     });
   });
 
+  it("sends the requested thinking level to the fallback when the primary listing times out", async () => {
+    const timeout = new FailoverError("Model catalog is still loading", {
+      reason: "timeout",
+      provider: "ollama",
+      model: "local-chat",
+    });
+    state.runtimeConfigMock = {
+      agents: {
+        defaults: { model: { primary: "ollama/local-chat", fallbacks: ["openai/gpt-5.4"] } },
+      },
+    };
+    state.isThinkingLevelSupportedMock.mockImplementation(
+      (args: unknown) => (args as { model: string }).model !== "local-chat",
+    );
+    state.runWithModelFallbackMock.mockImplementation(async (params: FallbackRunnerParams) => {
+      await expect(runInitialFallbackAttempt(params)).rejects.toBe(timeout);
+      const result = await runSubsequentFallbackAttempt(params, "openai", "gpt-5.4", "timeout");
+      return { result, provider: "openai", model: "gpt-5.4", attempts: [] };
+    });
+    mockSuccessfulModelAttempts();
+
+    await runBasicAgentCommand({ thinking: "low", modelListingTimeout: timeout });
+
+    expect(state.runAgentAttemptMock).toHaveBeenCalledTimes(1);
+    expectAttempt({
+      providerOverride: "openai",
+      modelOverride: "gpt-5.4",
+      resolvedThinkLevel: "low",
+    });
+  });
+
   it("recomputes a model-derived thinking default for each fallback candidate", async () => {
     const policyModule = await import("./model-visibility-policy.js");
     const { createModelVisibilityPolicyWithFallbacks } =

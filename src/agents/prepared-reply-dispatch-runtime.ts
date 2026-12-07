@@ -82,7 +82,7 @@ export type PreparedReplyDispatchLoadParams = {
   modelListing?: {
     provider: string;
     model: string;
-    waitForPublication: (publication: Promise<void>) => Promise<void>;
+    waitForPublication: (publication: Promise<void>) => Promise<void | "use-fallback">;
   };
   /** Transfers the captured generation to a request preparing execution from these facts. */
   onRuntimeLease?: (lease: PreparedModelRuntimeLease) => void;
@@ -229,11 +229,12 @@ export class PreparedReplyDispatchPublicationOwner {
               changed.resolve(),
             );
             try {
-              await modelListing.waitForPublication(changed.promise);
+              if ((await modelListing.waitForPublication(changed.promise)) !== "use-fallback") {
+                continue;
+              }
             } finally {
               unsubscribe();
             }
-            continue;
           }
         }
         // Retain before the projection crosses an await: catalog adoption may retire

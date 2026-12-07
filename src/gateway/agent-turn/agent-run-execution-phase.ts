@@ -437,6 +437,7 @@ async function executeAgentRun(
                 sessionId: params.resolvedSessionId,
                 sessionKey: params.resolvedSessionKey,
                 thinking: prepared.effectiveThinking,
+                modelListingTimeout: prepared.modelListingTimeout,
                 deliver: params.delivery.deliver,
                 deliveryTargetMode: params.delivery.deliveryTargetMode,
                 // An unbound CLI turn must not acquire a provider from the internal delivery fallback.

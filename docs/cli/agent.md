@@ -10,7 +10,7 @@ title: "Agent"
 
 Run one agent turn through the Gateway. The explicit `--local` flag and `agent exec` are the embedded execution paths.
 
-If your provider is loading its first model list after startup, the turn waits briefly for your model's details and uses your chosen thinking level. If the list takes too long, the Gateway asks you to try again.
+If your provider is loading its first model list after startup, the turn waits briefly for your model's details and uses your chosen thinking level. If the list takes too long, the turn tries an available configured fallback. With no fallback, the Gateway asks you to try again.
 
 When a `--local` error points you to logs, the terminal names the local log file or tells you if file logging is off or unavailable. `openclaw logs --follow` follows the Gateway instead.
 
