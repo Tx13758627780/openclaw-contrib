@@ -3422,10 +3422,10 @@ try {
   else if (service?.label === "LaunchAgent" && service.loaded === false && service.command && stageLaunchAgent) console.log("stage" + port);
   else if (service?.loaded !== true) console.log(service?.loaded === false ? "unloaded" : "unknown");
   else if (before === "running" && typeof service.manualLaunchAgent === "boolean") console.log("resume" + port);
-  else if (state === "not running" && service.runtime.subState === "idle") {
+  else if (state === "not running" && (service.runtime.subState === "idle" || service.runtime.subState === "waiting-for-trigger")) {
     // A new registration is also idle if the previously running Gateway died during replacement.
     if (before === "running") console.log("restart" + port);
-    else if (service.manualLaunchAgent) console.log("refresh" + port);
+    else if (service.manualLaunchAgent && service.runtime.subState === "idle") console.log("refresh" + port);
     else console.log(stageLaunchAgent ? "stage" + port : "stopped");
   } else if (process.platform !== "linux" || state === "active" || state === "failed") console.log("restart" + port);
   else if (autoRestarting) console.log("verify");
@@ -3476,7 +3476,10 @@ refresh_gateway_service_if_loaded() {
         else
             ui_warn "Gateway service refresh failed; continuing"
         fi
-        if [[ "$mode" == stage && "${OS:-}" == macos ]]; then return 1; fi
+        if [[ "$mode" == stage && "${OS:-}" == macos ]]; then
+            ui_info "To load the saved Gateway and start it now, run: $(openclaw_command_for_user "$claw") gateway start"
+            return 1
+        fi
         return 0
     fi
     if [[ "$refresh_output" == *node-runtime-replaced* ]]; then
