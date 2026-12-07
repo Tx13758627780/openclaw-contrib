@@ -3413,16 +3413,18 @@ try {
   const port = gateway?.portSource === "service args" ? " " + gateway.port : "";
   const state = service?.runtime?.state;
   const [before, requestedBun] = process.argv.slice(-2);
-  const needsRebind = service?.installationDrift || (requestedBun && service?.command && service.command.programArguments?.[0] !== requestedBun);
+  // Older CLIs can parse --stage-only but only implement it for systemd.
+  const stageLaunchAgent = typeof service?.manualLaunchAgent === "boolean" &&
+    (service.installationDrift || (requestedBun && service.command?.programArguments?.[0] !== requestedBun));
   const autoRestarting = state === "activating" && service.runtime.subState === "auto-restart";
   if (process.platform === "linux" && service?.loaded === false && (state === "active" || state === "failed" || autoRestarting)) console.log("verify");
-  else if (service?.label === "LaunchAgent" && service.loaded === false && service.command && needsRebind) console.log("stage" + port);
+  else if (service?.label === "LaunchAgent" && service.loaded === false && service.command && stageLaunchAgent) console.log("stage" + port);
   else if (service?.loaded !== true) console.log(service?.loaded === false ? "unloaded" : "unknown");
   else if (state === "not running" && service.runtime.subState === "idle") {
     // A new registration is also idle if the previously running Gateway died during replacement.
     if (before === "running") console.log("restart" + port);
-    else if (service.command?.manualLaunchAgent) console.log("refresh" + port);
-    else console.log(needsRebind ? "stage" + port : "stopped");
+    else if (service.manualLaunchAgent) console.log("refresh" + port);
+    else console.log(stageLaunchAgent ? "stage" + port : "stopped");
   } else if (process.platform !== "linux" || state === "active" || state === "failed") console.log("restart" + port);
   else if (autoRestarting) console.log("verify");
   else console.log(state === "inactive" ? "stage" + port : "unknown");

@@ -218,7 +218,8 @@ that file, including `2026.10.1`, use the verified pin from their exact release
 tag and must report the requested version through the generated launcher.
 Custom package specs still require a bundled pin. Re-running with a newer release stages its new pin and re-pins an
 existing Gateway service without resetting configuration. A stopped macOS login job
-uses the new runtime on its next start when either the installation or the pinned Bun path changes.
+uses the new runtime on its next start when either the installation or the pinned Bun path changes
+and the installed CLI supports updating a stopped LaunchAgent. With an older CLI, an unloaded LaunchAgent keeps its saved command.
 A stopped Linux service is re-pinned without starting it if the installed CLI supports file-only refresh.
 These service re-pins leave state and configuration untouched; run Doctor
 separately when you need repairs or migrations.
