@@ -3,6 +3,7 @@
 import { isRecord } from "@openclaw/normalization-core/record-coerce";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDeferred as deferred } from "../../../test/helpers/promise.js";
+import { GatewayRequestError } from "../api/gateway-connect-errors.ts";
 import type { ModelAuthStatusResult } from "../api/types.ts";
 import { createConnectionBootstrapCoordinator } from "../app/connection-bootstrap.ts";
 import type { ApplicationContext } from "../app/context.ts";
@@ -385,6 +386,100 @@ describe("sidebar attention source publication", () => {
 
     await waitForFast(() => expect(localStorage.getItem(deferredKey)).toBeNull());
     expect(loadDismissals(key)).toEqual({ openClawIdRecoveryUse: ["existing"] });
+  });
+
+  it("stops retrying missing-automation dismissals on reconnect and still retries transient failures", async () => {
+    vi.stubGlobal("localStorage", createStorageMock());
+    const automationGone = (id: string) =>
+      new GatewayRequestError({
+        code: "INVALID_REQUEST",
+        message: `Automation not found: ${id}. List automations and retry with a current job id.`,
+        details: { code: "CRON_JOB_NOT_FOUND", jobId: id },
+      });
+    const request = respond({
+      "cron.list": () => cronPage("archive"),
+      "models.authStatus": () => emptyAuth(),
+      "users.prefs.get": () => ({ status: "ok", entries: {} }),
+      "cron.acknowledgeFailure": (params) => {
+        if (!isRecord(params) || typeof params.id !== "string") {
+          throw new Error("unexpected acknowledgement request");
+        }
+        if (params.id === "gone" || params.id === "removed" || params.id === "both") {
+          throw automationGone(params.id);
+        }
+        throw new GatewayRequestError({ code: "UNAVAILABLE", message: "Try again" });
+      },
+    });
+    const harness = gateway(request, true);
+    const key = resolveSidebarAttentionKey(harness.gateway)!;
+    const deferredKey = (id: string) => deferredCronFailurePrefix(key) + id;
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        cronFailed: ["gone", "kept", "both"],
+        openClawIdRecoveryUse: ["existing"],
+      }),
+    );
+    localStorage.setItem(deferredKey("both"), "43");
+    localStorage.setItem(deferredKey("removed"), "42");
+    localStorage.setItem(deferredKey("fresh"), "44");
+    store = activate(harness);
+
+    await waitForFast(() => {
+      expect(loadDismissals(key).cronFailed).toEqual(["kept"]);
+      expect(localStorage.getItem(deferredKey("both"))).toBeNull();
+      expect(localStorage.getItem(deferredKey("removed"))).toBeNull();
+    });
+    expect(localStorage.getItem(deferredKey("fresh"))).toBe("44");
+    expect(loadDismissals(key).openClawIdRecoveryUse).toEqual(["existing"]);
+
+    const ackCount = (id: string) =>
+      request.mock.calls.filter(
+        ([name, params]) =>
+          name === "cron.acknowledgeFailure" && isRecord(params) && params.id === id,
+      ).length;
+    store.dispose();
+    store = activate(harness);
+    await waitForFast(() => {
+      expect(ackCount("kept")).toBe(2);
+      expect(ackCount("fresh")).toBe(2);
+    });
+    expect(ackCount("gone")).toBe(1);
+    expect(ackCount("both")).toBe(1);
+    expect(ackCount("removed")).toBe(1);
+  });
+
+  it("keeps a newer deferred failure timestamp when a missing-job reply arrives late", async () => {
+    vi.stubGlobal("localStorage", createStorageMock());
+    const acknowledgement = pending({ acknowledgedAtMs: 17 });
+    const request = respond({
+      "cron.list": () => cronPage("archive"),
+      "models.authStatus": () => emptyAuth(),
+      "users.prefs.get": () => ({ status: "ok", entries: {} }),
+      "cron.acknowledgeFailure": () => acknowledgement.promise,
+    });
+    const harness = gateway(request, true);
+    const key = resolveSidebarAttentionKey(harness.gateway)!;
+    const id = "deleted-overlap";
+    const deferredKey = deferredCronFailurePrefix(key) + id;
+    localStorage.setItem(key, JSON.stringify({ cronFailed: [id] }));
+    localStorage.setItem(deferredKey, "17");
+    store = activate(harness);
+
+    await waitForFast(() =>
+      expect(request).toHaveBeenCalledWith("cron.acknowledgeFailure", { id, failedAtMs: 17 }),
+    );
+    localStorage.setItem(deferredKey, "23");
+    acknowledgement.reject(
+      new GatewayRequestError({
+        code: "INVALID_REQUEST",
+        message: "Automation not found",
+        details: { code: "CRON_JOB_NOT_FOUND", jobId: id },
+      }),
+    );
+
+    await waitForFast(() => expect(loadDismissals(key).cronFailed).toBeUndefined());
+    expect(localStorage.getItem(deferredKey)).toBe("23");
   });
 
   it("keeps a saved account dismissal while its auth status is unavailable", async () => {
